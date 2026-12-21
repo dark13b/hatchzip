@@ -367,6 +367,12 @@ fn main_window_flow(scheme: ColorScheme, tag: &str) {
     assert_eq!(ui.get_task().heading, "Extraction complete");
     let result = ui.get_task();
     assert_eq!(result.completed_space, size);
+    let recent = ui.get_recent().row_data(0).unwrap();
+    assert!(!recent.stopped);
+    assert_eq!(recent.freed, size);
+    ui.invoke_clear_recent();
+    assert_eq!(ui.get_recent().row_count(), 0);
+    assert!(out.join("Northwind/data/level03.pak").is_file());
     assert_eq!(result.released, size);
     assert_eq!(result.archive_share, 0.0);
     assert!(!result.available.is_empty());
@@ -4118,6 +4124,7 @@ fn names_guards_flow() {
     // SAFETY: as above, the run has stopped.
     unsafe { std::env::remove_var("HATCHZIP_BATCH_ENTRIES") };
     assert_eq!(ui.get_task().phase, Phase::Paused);
+    assert!(ui.get_recent().row_data(0).unwrap().stopped);
     let journal = session::locate(&many).unwrap().1.journal;
     let text = std::fs::read_to_string(&journal).unwrap();
     assert!(text.contains(r#""names":"gbk""#), "{text}");
@@ -4137,6 +4144,23 @@ fn names_guards_flow() {
     assert_eq!(ui.get_mode(), hatchzip_gui::Mode::Resume);
     assert_eq!(ui.get_names_index(), 1);
     assert!(ui.get_names_locked());
+    ui.hide().unwrap();
+
+    // Continue in a new window must read the journal and present the
+    // resume plan. Choosing a recent run must never start extraction.
+    let settings = main_window::current_settings().unwrap();
+    let ui = main_window::build(None, &Drops::default(), settings, None).unwrap();
+    assert!(ui.get_recent().row_data(0).unwrap().stopped);
+    ui.invoke_choose_recent(0);
+    let w = ui.as_weak();
+    wait_until("the recent archive to reopen", move || {
+        let ui = w.unwrap();
+        ui.get_screen() == Screen::Opened && ui.get_plan().ready
+    });
+    assert_eq!(ui.get_mode(), Mode::Resume);
+    assert_eq!(ui.get_task().phase, Phase::Idle);
+    ui.invoke_clear_recent();
+    assert!(journal.is_file());
     ui.hide().unwrap();
 
     // A reading that fails for another reason than the names says that

@@ -543,6 +543,7 @@ pub fn run(archive: Option<PathBuf>, pick_pack: bool, drops: Rc<Drops>) -> Resul
     crate::backend::when_drawn(ui.window(), || {});
     std::thread::spawn(drag::clean_stale);
     let ran = ui.run();
+    settings::flush();
     if let Some(app) = APP.with(|a| a.borrow_mut().take()) {
         app.close_previews();
     }
@@ -659,6 +660,13 @@ pub fn build(
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
     wire(&ui, &app);
+    app.show_recent();
+    app.runner.on_result(|task, archive| {
+        with_app(|app| {
+            app.change_settings(|s| s.record_result(task, archive));
+            app.show_recent();
+        });
+    });
     // Read when it happens, so a change in Settings counts for a run
     // already going.
     app.runner.when_extracted(|| {
@@ -907,6 +915,32 @@ fn show_chosen(ui: &MainWindow, count: usize) {
 }
 
 fn wire(ui: &MainWindow, app: &Rc<App>) {
+    ui.on_clear_recent(|| {
+        with_app(|app| {
+            app.change_settings(|s| s.recent.clear());
+            app.show_recent();
+        })
+    });
+    ui.on_choose_recent(|index| {
+        with_app(|app| {
+            if app.ui().get_screen() != Screen::Empty || !app.settings.borrow().remember_runs {
+                return;
+            }
+            let run = app.settings.borrow().recent.get(index as usize).cloned();
+            let Some(run) = run else { return };
+            if run.stopped {
+                // Recheck the journal and show the plan before offering Resume.
+                if session::locate(&run.archive).is_ok_and(|(_, paths)| paths.exists()) {
+                    app.open(run.archive);
+                    return;
+                }
+            } else if run.output.is_dir() {
+                open_folder_or_parent(&run.output);
+                return;
+            }
+            app.notify(&app.ui().global::<Messages>().invoke_recent_missing(), true);
+        })
+    });
     let a = app.clone();
     ui.on_navigate_entry(move |row, right| {
         let entries = a.entries.borrow();
@@ -1869,6 +1903,7 @@ impl App {
                 ..Settings::default()
             }
         });
+        self.show_recent();
         let defaults = Settings::default();
         let ui = self.ui();
         ui.global::<Theme>()
@@ -1942,6 +1977,27 @@ impl App {
         let _ = w.show();
         // Opening it again brings the one already open to the front.
         w.window().with_winit_window(|w| w.focus_window());
+    }
+
+    fn show_recent(&self) {
+        let settings = self.settings.borrow();
+        let rows: Vec<_> = settings
+            .recent
+            .iter()
+            .take(if settings.remember_runs { 3 } else { 0 })
+            .map(|run| crate::RecentView {
+                name: run
+                    .archive
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_ref()
+                    .into(),
+                freed: human(run.freed).into(),
+                stopped: run.stopped,
+            })
+            .collect();
+        self.ui().set_recent(ModelRc::from(rows.as_slice()));
     }
 
     fn change_settings(&self, f: impl FnOnce(&mut Settings)) {
@@ -3787,6 +3843,20 @@ fn wire_settings(w: &SettingsWindow) {
         with_app(|app| {
             app.change_settings(|s| s.reduce_motion = on);
             app.ui().global::<Theme>().set_user_reduce_motion(on);
+            app.show_choices();
+        });
+    });
+    let weak = w.as_weak();
+    w.on_remember_runs_toggled(move || {
+        let on = weak.upgrade().is_some_and(|w| w.get_remember_runs());
+        with_app(|app| {
+            app.change_settings(|s| {
+                s.remember_runs = on;
+                if !on {
+                    s.recent.clear();
+                }
+            });
+            app.show_recent();
             app.show_choices();
         });
     });
