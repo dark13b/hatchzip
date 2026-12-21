@@ -264,6 +264,8 @@ fn build_in(
         anyhow::bail!("no destination folder was chosen");
     }
     crate::locale::style(ui.global::<crate::Theme>());
+    ui.global::<crate::Theme>()
+        .set_reduce_motion(settings.reduce_motion || crate::platform::reduce_motion());
     if settings.appearance != Appearance::System {
         ui.global::<Palette>()
             .set_color_scheme(crate::settings_window::color_scheme(settings.appearance));

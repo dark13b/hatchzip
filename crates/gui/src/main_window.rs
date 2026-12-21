@@ -565,6 +565,8 @@ pub fn build(
     crate::password::set_try_saved(settings.saved_passwords);
     locale::apply(settings.language.as_deref());
     locale::style(ui.global::<Theme>());
+    ui.global::<Theme>()
+        .set_reduce_motion(settings.reduce_motion || platform::reduce_motion());
     ui.set_keep_free(gb_text(settings.keep_free).into());
     ui.set_verify_first(settings.verify_first);
     ui.set_remove_archive(!settings.keep_archive);
@@ -1868,6 +1870,8 @@ impl App {
         });
         let defaults = Settings::default();
         let ui = self.ui();
+        ui.global::<Theme>()
+            .set_reduce_motion(platform::reduce_motion());
         ui.set_keep_free(gb_text(defaults.keep_free).into());
         ui.set_keep_free_valid(true);
         ui.set_verify_first(defaults.verify_first);
@@ -3774,6 +3778,17 @@ fn wire_settings(w: &SettingsWindow) {
             app.change_settings(|s| s.after_extracting = sw::after_extracting(i));
             app.show_choices();
         })
+    });
+    let weak = w.as_weak();
+    w.on_reduce_motion_toggled(move || {
+        let on = weak.upgrade().is_some_and(|w| w.get_reduce_motion());
+        with_app(|app| {
+            app.change_settings(|s| s.reduce_motion = on);
+            app.ui()
+                .global::<Theme>()
+                .set_reduce_motion(on || platform::reduce_motion());
+            app.show_choices();
+        });
     });
     let weak = w.as_weak();
     w.on_close_when_done_toggled(move || {

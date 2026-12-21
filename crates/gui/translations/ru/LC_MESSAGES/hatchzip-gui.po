@@ -1190,3 +1190,6 @@ msgstr "Извлечено {} %"
 
 msgid "{} of archive space freed"
 msgstr "Освобождено {} места архива"
+
+msgid "Reduce motion"
+msgstr "Уменьшить движение"

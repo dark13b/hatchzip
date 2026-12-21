@@ -351,18 +351,25 @@ component Amount inherits VerticalLayout {
 
 component Allocation inherits Rectangle {
     in property <TaskView> task;
+    // Ease both boundaries together. The labels always use the latest reading.
+    property <float> output-share: task.output-share;
+    property <float> archive-share: task.archive-share;
+    animate output-share, archive-share {
+        duration: Theme.reduce-motion ? 0ms : 160ms;
+        easing: ease-out;
+    }
     height: 24px;
     border-radius: 5px;
     clip: true;
     background: Theme.free;
     Rectangle {
         x: Theme.rtl ? parent.width - self.width : 0px;
-        width: parent.width * root.task.output-share;
+        width: parent.width * root.output-share;
         background: Theme.output;
     }
     Rectangle {
-        x: parent.width * (Theme.rtl ? 1 - root.task.output-share - root.task.archive-share : root.task.output-share);
-        width: parent.width * root.task.archive-share;
+        x: parent.width * (Theme.rtl ? 1 - root.output-share - root.archive-share : root.output-share);
+        width: parent.width * root.archive-share;
         background: Theme.archive;
         clip: true;
         Image {
@@ -412,6 +419,10 @@ export component Transfer inherits VerticalLayout {
             }
         }
         if !root.compact: Image {
+            property <bool> entered: false;
+            init => { self.entered = true; }
+            opacity: self.entered || Theme.reduce-motion ? 1 : 0;
+            animate opacity { duration: Theme.reduce-motion ? 0ms : 180ms; }
             source: root.failed ? @image-url("art/warning.svg") : root.complete ? @image-url("art/done.svg") : @image-url("art/run.svg");
             width: root.failed ? 64px : 180px;
             height: root.failed ? 64px : 165px;
@@ -769,7 +780,7 @@ export component PasswordPrompt inherits Rectangle {
     // Closing stays instant.
     opacity: self.shown ? 1 : 0;
     animate opacity {
-        duration: 150ms;
+        duration: Theme.reduce-motion ? 0ms : 150ms;
         easing: ease-out;
     }
     // Swallows clicks meant for what is underneath.
@@ -877,7 +888,7 @@ export component ReplacePrompt inherits Rectangle {
     // Fades in like the password prompt.
     opacity: self.shown ? 1 : 0;
     animate opacity {
-        duration: 150ms;
+        duration: Theme.reduce-motion ? 0ms : 150ms;
         easing: ease-out;
     }
     // Swallows clicks meant for what is underneath.
@@ -989,7 +1000,7 @@ export component SafetyPrompt inherits Rectangle {
     // Fades in like the other prompts.
     opacity: self.shown ? 1 : 0;
     animate opacity {
-        duration: 150ms;
+        duration: Theme.reduce-motion ? 0ms : 150ms;
         easing: ease-out;
     }
     // Swallows clicks meant for what is underneath.

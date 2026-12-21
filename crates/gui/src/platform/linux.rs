@@ -4,6 +4,18 @@ use std::path::{Path, PathBuf};
 mod drag_wayland;
 mod drag_x11;
 
+pub fn reduce_motion() -> bool {
+    // Query the desktop once. If GSettings is absent the app switch
+    // still works, including on non-GNOME desktops.
+    static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REDUCED.get_or_init(|| {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output()
+            .is_ok_and(|r| r.status.success() && r.stdout.trim_ascii() == b"false")
+    })
+}
+
 /// The preview directory belongs to this user and the file is read-only.
 pub(crate) fn new_preview_dir() -> std::io::Result<tempfile::TempDir> {
     use std::os::unix::fs::PermissionsExt;

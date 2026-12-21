@@ -31,6 +31,24 @@ use windows_core::{BOOL, HRESULT, PCWSTR, implement};
 
 use crate::drag::Drag;
 
+pub fn reduce_motion() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut enabled = 1i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to pvParam.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::addr_of_mut!(enabled).cast()),
+            Default::default(),
+        )
+        .is_ok()
+            && enabled == 0
+    }
+}
+
 pub(crate) fn new_preview_dir() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new()
         .prefix(crate::open_entry::PREVIEW_PREFIX)
