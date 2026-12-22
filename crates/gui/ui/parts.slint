@@ -351,18 +351,30 @@ component Amount inherits VerticalLayout {
 
 component Allocation inherits Rectangle {
     in property <TaskView> task;
-    // Ease both boundaries together. The labels always use the latest reading.
-    property <float> output-share: task.output-share;
-    property <float> archive-share: task.archive-share;
+    // Animate the two boundaries together only for a visible jump. Finish
+    // before the next 100 ms progress sample; smaller changes snap to it.
+    property <bool> ease;
+    property <float> output-share;
+    property <float> archive-share;
+    init => {
+        self.output-share = self.task.output-share;
+        self.archive-share = self.task.archive-share;
+    }
+    changed task => {
+        self.ease = self.width * max(abs(self.task.output-share - self.output-share),
+            abs((self.task.output-share + self.task.archive-share) - (self.output-share + self.archive-share))) >= 2px;
+        self.output-share = self.task.output-share;
+        self.archive-share = self.task.archive-share;
+    }
     animate output-share, archive-share {
-        duration: Theme.reduce-motion ? 0ms : 160ms;
+        duration: root.ease && !Theme.reduce-motion ? 80ms : 0ms;
         easing: ease-out;
     }
     height: 24px;
     border-radius: 5px;
     clip: true;
     background: Theme.free;
-    Rectangle {
+    extracted := Rectangle {
         x: Theme.rtl ? parent.width - self.width : 0px;
         width: parent.width * root.output-share;
         background: Theme.output;
@@ -419,10 +431,6 @@ export component Transfer inherits VerticalLayout {
             }
         }
         if !root.compact: Image {
-            property <bool> entered: false;
-            init => { self.entered = true; }
-            opacity: self.entered || Theme.reduce-motion ? 1 : 0;
-            animate opacity { duration: Theme.reduce-motion ? 0ms : 180ms; }
             source: root.failed ? @image-url("art/warning.svg") : root.complete ? @image-url("art/done.svg") : @image-url("art/run.svg");
             width: root.failed ? 64px : 180px;
             height: root.failed ? 64px : 165px;

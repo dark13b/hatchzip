@@ -31,7 +31,12 @@ use windows_core::{BOOL, HRESULT, PCWSTR, implement};
 
 use crate::drag::Drag;
 
-pub fn reduce_motion() -> bool {
+pub(super) fn system_motion(apply: impl FnOnce(bool)) {
+    static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    apply(*REDUCED.get_or_init(reduce_motion));
+}
+
+fn reduce_motion() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
