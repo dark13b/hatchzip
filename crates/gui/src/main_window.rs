@@ -930,10 +930,11 @@ fn wire(ui: &MainWindow, app: &Rc<App>) {
             let Some(run) = run else { return };
             if run.stopped {
                 // Recheck the journal and show the plan before offering Resume.
-                if session::locate(&run.archive).is_ok_and(|(_, paths)| paths.exists()) {
+                if run.can_continue() {
                     app.open(run.archive);
                     return;
                 }
+                app.show_recent();
             } else if run.output.is_dir() {
                 open_folder_or_parent(&run.output);
                 return;
@@ -1934,7 +1935,7 @@ impl App {
             return;
         };
         std::thread::spawn(move || {
-            if std::fs::create_dir_all(&dir).is_ok() {
+            if platform::create_config_dir(&dir).is_ok() {
                 open_folder_or_parent(&dir);
             }
         });
@@ -1995,6 +1996,7 @@ impl App {
                     .into(),
                 freed: human(run.freed).into(),
                 stopped: run.stopped,
+                can_continue: run.can_continue(),
             })
             .collect();
         self.ui().set_recent(ModelRc::from(rows.as_slice()));
@@ -2596,6 +2598,7 @@ impl App {
         self.packing.skipped.borrow_mut().clear();
         let ui = self.ui();
         ui.set_pack(PackView::default());
+        self.show_recent();
         ui.set_screen(Screen::Empty);
     }
 
@@ -3973,9 +3976,8 @@ pub fn open_sponsor_page() {
     let _ = open::that_detached(page);
 }
 
-/// Opens `folder` in the file manager. Once the person has moved or deleted
-/// it, the nearest folder above it that still exists opens instead, so the
-/// click still lands somewhere. A failure is logged rather than dropped.
+/// Show the output or its closest surviving parent in the file manager.
+/// Opening a directory as a document can launch an extracted app bundle.
 pub(crate) fn open_folder_or_parent(folder: &Path) {
     let Some(target) = nearest_existing(folder) else {
         eprintln!(
@@ -3984,7 +3986,7 @@ pub(crate) fn open_folder_or_parent(folder: &Path) {
         );
         return;
     };
-    if let Err(e) = open::that_detached(target) {
+    if let Err(e) = std::path::absolute(target).and_then(|p| platform::reveal_folder(&p)) {
         eprintln!("hatchzip-gui: could not open {}: {e}", target.display());
     }
 }

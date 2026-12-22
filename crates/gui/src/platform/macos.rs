@@ -20,6 +20,20 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 
 use crate::drag::{Drag, Source};
 
+fn reveal_command(path: &Path) -> std::process::Command {
+    let mut open = std::process::Command::new("/usr/bin/open");
+    open.arg("-R").arg(path);
+    open
+}
+
+pub(crate) fn reveal_folder(path: &Path) -> std::io::Result<()> {
+    if reveal_command(path).status()?.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("Finder could not reveal the folder"))
+    }
+}
+
 pub(super) fn system_motion(apply: impl FnOnce(bool)) {
     static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     apply(
@@ -503,6 +517,17 @@ pub fn hide_console(_command: &mut std::process::Command) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extracted_app_is_revealed_without_launching_it() {
+        let path = Path::new("/tmp/My Tool.app");
+        let command = reveal_command(path);
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["-R", "/tmp/My Tool.app"]
+        );
+    }
 
     #[test]
     fn apple_silicon_downloads_the_aarch64_dmg() {

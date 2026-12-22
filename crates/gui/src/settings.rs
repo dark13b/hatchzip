@@ -3,12 +3,14 @@
 //! next change, keeping a broken one as `settings.json.broken` first.
 
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 use anyhow::{Context, Result};
+use hatchzip_core::{FileIdentity, session};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -114,6 +116,27 @@ pub struct RecentRun {
     pub output: PathBuf,
     pub freed: u64,
     pub stopped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<FileIdentity>,
+}
+
+impl RecentRun {
+    // The volume the user picked may already have been removed. Resume
+    // always starts at the first volume, beside the journal.
+    fn paused_identity(archive: &Path) -> Option<FileIdentity> {
+        let (first, paths) = session::locate(archive).ok()?;
+        let meta = first.symlink_metadata().ok()?;
+        if !meta.is_file() || !paths.exists() {
+            return None;
+        }
+        hatchzip_core::meta_identity(&first, &meta).ok()
+    }
+
+    pub(crate) fn can_continue(&self) -> bool {
+        self.stopped
+            && self.identity.is_some()
+            && self.identity == Self::paused_identity(&self.archive)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,6 +336,9 @@ impl Settings {
         if !self.remember_runs || task.view.is_test || task.extracts_selection() {
             return;
         }
+        let Ok(archive) = std::path::absolute(archive) else {
+            return;
+        };
         if task.is_restoring() {
             if task.view.phase == crate::Phase::Done {
                 self.recent.retain(|run| run.archive != archive);
@@ -324,6 +350,9 @@ impl Settings {
             return;
         }
         let Some(output) = &task.output else { return };
+        let Ok(output) = std::path::absolute(output) else {
+            return;
+        };
         let freed = if stopped {
             task.original
                 .saturating_sub(task.remaining_archive_bytes.unwrap_or(task.original))
@@ -331,8 +360,13 @@ impl Settings {
             task.freed
         };
         self.remember(RecentRun {
-            archive: std::path::absolute(archive).unwrap_or_else(|_| archive.to_path_buf()),
-            output: output.clone(),
+            identity: if stopped {
+                RecentRun::paused_identity(&archive)
+            } else {
+                None
+            },
+            archive,
+            output,
             freed,
             stopped,
         });
@@ -412,12 +446,18 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    fn clears_history(&self, before: &Settings) -> bool {
+        (!self.remember_runs && before.remember_runs)
+            || (self.recent.is_empty() && !before.recent.is_empty())
+    }
+
     /// Saves this state, merging the keys that changed since `before` into
     /// the file on disk. Another instance may have written the keys this one
     /// did not touch, so those stay as they are.
     pub fn save_to(&self, before: &Settings, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            platform::create_config_dir(dir)
+                .with_context(|| format!("creating {}", dir.display()))?;
         }
         // Two instances read, merge and write the same file. The lock keeps
         // one from replacing a file the other has not read yet, and it stays
@@ -433,6 +473,7 @@ impl Settings {
         lock.lock()
             .with_context(|| format!("locking {}", lock_path.display()))?;
 
+        let forget = self.clears_history(before) || !self.remember_runs;
         let previous_runs = &before.recent;
         let before = serde_json::to_value(before)?;
         let new = serde_json::to_value(self)?;
@@ -445,10 +486,19 @@ impl Settings {
         // A missing or broken file is replaced whole. A broken one is most
         // likely a hand edit with one typo, so a copy stays beside it for the
         // user to fix, replacing any older copy.
+        let broken = beside(path, ".broken");
+        // A malformed backup cannot reliably be scrubbed of private paths.
+        // Never recreate it from a broken settings file during a clear.
+        if forget
+            && let Err(e) = std::fs::remove_file(&broken)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e).with_context(|| format!("removing {}", broken.display()));
+        }
         let mut disk = match read_object(path) {
             Some(disk) => disk,
+            None if forget => new_object.clone(),
             None => {
-                let broken = beside(path, ".broken");
                 match std::fs::copy(path, &broken) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     r => {
@@ -494,7 +544,11 @@ impl Settings {
                 NEXT_TMP.fetch_add(1, Ordering::Relaxed)
             ),
         );
-        if let Err(e) = std::fs::write(&tmp, json) {
+        let mut file = platform::new_settings_file(&tmp)
+            .with_context(|| format!("creating {}", tmp.display()))?;
+        let written = file.write_all(&json);
+        drop(file);
+        if let Err(e) = written {
             let _ = std::fs::remove_file(&tmp);
             return Err(e).with_context(|| format!("writing {}", tmp.display()));
         }
@@ -536,6 +590,9 @@ impl Settings {
                             Pending::Write(next) => {
                                 if let Some(previous) = job.as_mut()
                                     && previous.2 == next.2
+                                    // A clear must reach disk even if another run finishes immediately.
+                                    && !previous.0.clears_history(&previous.1)
+                                    && !next.0.clears_history(&next.1)
                                 {
                                     previous.0 = next.0;
                                 } else {
@@ -572,6 +629,44 @@ mod tests {
     }
 
     #[test]
+    fn history_resolves_both_paths_before_saving() {
+        let mut settings = Settings::default();
+        let mut task =
+            crate::task::Task::extract("Tool.app.zip", Some(Path::new("Tool.app")), false);
+        task.view.phase = crate::Phase::Done;
+        settings.record_result(&task, Path::new("Tool.app.zip"));
+        let run = &settings.recent[0];
+        assert_eq!(run.archive, std::path::absolute("Tool.app.zip").unwrap());
+        assert_eq!(run.output, std::path::absolute("Tool.app").unwrap());
+    }
+
+    #[test]
+    fn clearing_or_disabling_history_removes_even_a_broken_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let broken = beside(&file, ".broken");
+        let mut before = Settings::default();
+        let mut task = crate::task::Task::extract("private.zip", Some(Path::new("private")), false);
+        task.view.phase = crate::Phase::Done;
+        before.record_result(&task, Path::new("private.zip"));
+        for remember_runs in [true, false] {
+            std::fs::write(&broken, b"old private paths").unwrap();
+            if remember_runs {
+                before.save_to(&Settings::default(), &file).unwrap();
+            } else {
+                std::fs::write(&file, b"{ broken private paths").unwrap();
+            }
+            let cleared = Settings {
+                remember_runs,
+                ..Settings::default()
+            };
+            cleared.save_to(&before, &file).unwrap();
+            assert!(!broken.exists());
+            assert!(!std::fs::read_to_string(&file).unwrap().contains("private"));
+        }
+    }
+
+    #[test]
     fn recent_runs_are_bounded_and_replace_a_resumed_archive() {
         let mut settings = Settings::default();
         for id in [1, 2, 3, 4, 2] {
@@ -580,6 +675,7 @@ mod tests {
                 output: format!("folder{id}").into(),
                 freed: id,
                 stopped: false,
+                identity: None,
             });
         }
         let bytes = serde_json::to_vec(&settings).unwrap();
@@ -604,6 +700,7 @@ mod tests {
             output: "old".into(),
             freed: 10,
             stopped: false,
+            identity: None,
         });
         before.save_to(&Settings::default(), &file).unwrap();
         Settings::default().save_to(&before, &file).unwrap();
@@ -613,6 +710,7 @@ mod tests {
             output: "new".into(),
             freed: 20,
             stopped: false,
+            identity: None,
         });
         task.save_to(&before, &file).unwrap();
         let saved = Settings::load_from(&file);
@@ -633,6 +731,7 @@ mod tests {
             output: "a".into(),
             freed: 100,
             stopped: false,
+            identity: None,
         });
         task.save(&before, &file);
         flush();

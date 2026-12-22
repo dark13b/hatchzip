@@ -4148,9 +4148,14 @@ fn names_guards_flow() {
 
     // Continue in a new window must read the journal and present the
     // resume plan. Choosing a recent run must never start extraction.
-    let settings = main_window::current_settings().unwrap();
-    let ui = main_window::build(None, &Drops::default(), settings, None).unwrap();
-    assert!(ui.get_recent().row_data(0).unwrap().stopped);
+    let file = dir.path().join("settings.json");
+    main_window::current_settings()
+        .unwrap()
+        .save_to(&Settings::default(), &file)
+        .unwrap();
+    let settings = Settings::load_from(&file);
+    let ui = main_window::build(None, &Drops::default(), settings.clone(), None).unwrap();
+    assert!(ui.get_recent().row_data(0).unwrap().can_continue);
     ui.invoke_choose_recent(0);
     let w = ui.as_weak();
     wait_until("the recent archive to reopen", move || {
@@ -4161,6 +4166,32 @@ fn names_guards_flow() {
     assert_eq!(ui.get_task().phase, Phase::Idle);
     ui.invoke_clear_recent();
     assert!(journal.is_file());
+    ui.hide().unwrap();
+
+    // Swap in a different file with the same size and timestamp after
+    // showing Continue. A stale click must neither open it nor use its journal.
+    let ui = main_window::build(None, &Drops::default(), settings.clone(), None).unwrap();
+    assert!(ui.get_recent().row_data(0).unwrap().can_continue);
+    let meta = many.metadata().unwrap();
+    std::fs::rename(&many, dir.path().join("original.zip")).unwrap();
+    let replacement = std::fs::File::create_new(&many).unwrap();
+    replacement.set_len(meta.len()).unwrap();
+    replacement.set_modified(meta.modified().unwrap()).unwrap();
+    drop(replacement);
+    ui.invoke_choose_recent(0);
+    assert_eq!(ui.get_screen(), Screen::Empty);
+    assert_eq!(ui.get_notice(), "This run is no longer available.");
+    assert!(!ui.get_recent().row_data(0).unwrap().can_continue);
+    assert!(journal.is_file());
+    ui.hide().unwrap();
+
+    let ui = main_window::build(None, &Drops::default(), settings, None).unwrap();
+    assert!(!ui.get_recent().row_data(0).unwrap().can_continue);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Continue")
+            .next()
+            .is_none()
+    );
     ui.hide().unwrap();
 
     // A reading that fails for another reason than the names says that

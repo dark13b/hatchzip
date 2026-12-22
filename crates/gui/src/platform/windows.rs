@@ -358,6 +358,18 @@ pub fn shown_path(path: &Path) -> String {
     }
 }
 
+fn reveal_command(path: &Path) -> io::Result<std::process::Command> {
+    let root = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+    let mut explorer = std::process::Command::new(PathBuf::from(root).join("explorer.exe"));
+    explorer.arg("/select,").arg(shown_path(path));
+    Ok(explorer)
+}
+
+pub(crate) fn reveal_folder(path: &Path) -> io::Result<()> {
+    reveal_command(path)?.spawn()?;
+    Ok(())
+}
+
 /// Explorer starts a classic menu verb once per selected file, so the first
 /// process waits for the others before its window starts.
 pub const ONE_PROCESS_PER_FILE: bool = true;
@@ -677,6 +689,16 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn explorer_selects_the_output() {
+        let path = Path::new(r"\\?\C:\Downloads\My Tool.app");
+        let command = reveal_command(path).unwrap();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["/select,", r"C:\Downloads\My Tool.app"]
+        );
+    }
 
     #[test]
     fn a_marked_preview_requires_a_writable_download_mark() {

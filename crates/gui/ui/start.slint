@@ -120,6 +120,7 @@ export struct RecentView {
     name: string,
     freed: string,
     stopped: bool,
+    can-continue: bool,
 }
 
 export component RecentList inherits VerticalLayout {
@@ -171,7 +172,7 @@ export component RecentList inherits VerticalLayout {
                 color: Theme.muted;
                 text: @tr("{} freed", run.freed);
             }
-            Button {
+            if !run.stopped || run.can-continue: Button {
                 text: run.stopped ? @tr("Continue") : @tr("Open folder");
                 clicked => { root.choose(i); }
             }
