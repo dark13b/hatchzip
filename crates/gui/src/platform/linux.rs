@@ -15,7 +15,7 @@ fn folder_to_show(path: &Path) -> &Path {
     }
 }
 
-pub(crate) fn reveal_folder(path: &Path) -> std::io::Result<()> {
+pub(crate) fn open_folder(path: &Path) -> std::io::Result<()> {
     open::that_detached(folder_to_show(path))
 }
 

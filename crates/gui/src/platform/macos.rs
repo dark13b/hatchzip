@@ -20,17 +20,25 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 
 use crate::drag::{Drag, Source};
 
-fn reveal_command(path: &Path) -> std::process::Command {
+fn folder_command(path: &Path) -> std::process::Command {
     let mut open = std::process::Command::new("/usr/bin/open");
-    open.arg("-R").arg(path);
+    // Opening a package can run it. If AppKit cannot be given the exact
+    // path, reveal it too rather than classifying a lossy conversion.
+    if path
+        .to_str()
+        .is_none_or(|s| NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(s)))
+    {
+        open.arg("-R");
+    }
+    open.arg(path);
     open
 }
 
-pub(crate) fn reveal_folder(path: &Path) -> std::io::Result<()> {
-    if reveal_command(path).status()?.success() {
+pub(crate) fn open_folder(path: &Path) -> std::io::Result<()> {
+    if folder_command(path).status()?.success() {
         Ok(())
     } else {
-        Err(std::io::Error::other("Finder could not reveal the folder"))
+        Err(std::io::Error::other("Finder could not show the folder"))
     }
 }
 
@@ -519,13 +527,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_extracted_app_is_revealed_without_launching_it() {
-        let path = Path::new("/tmp/My Tool.app");
-        let command = reveal_command(path);
-        assert_eq!(command.get_program(), "/usr/bin/open");
+    fn finder_opens_folders_but_only_reveals_packages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Downloads");
+        let bundle = tmp.path().join("My Tool.app");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&bundle).unwrap();
+        let open = folder_command(&folder);
+        assert_eq!(open.get_program(), "/usr/bin/open");
+        assert_eq!(open.get_args().collect::<Vec<_>>(), [folder.as_os_str()]);
+        let reveal = folder_command(&bundle);
+        assert_eq!(reveal.get_program(), "/usr/bin/open");
         assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            ["-R", "/tmp/My Tool.app"]
+            reveal.get_args().collect::<Vec<_>>(),
+            [std::ffi::OsStr::new("-R"), bundle.as_os_str()]
         );
     }
 

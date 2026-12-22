@@ -3986,7 +3986,7 @@ pub(crate) fn open_folder_or_parent(folder: &Path) {
         );
         return;
     };
-    if let Err(e) = std::path::absolute(target).and_then(|p| platform::reveal_folder(&p)) {
+    if let Err(e) = std::path::absolute(target).and_then(|p| platform::open_folder(&p)) {
         eprintln!("hatchzip-gui: could not open {}: {e}", target.display());
     }
 }
