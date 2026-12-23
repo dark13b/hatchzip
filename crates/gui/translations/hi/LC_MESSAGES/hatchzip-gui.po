@@ -1146,23 +1146,23 @@ msgstr "ZIP"
 msgid "7z"
 msgstr "7z"
 
+msgid "Reduce motion"
+msgstr "गति कम करें"
+
 msgid "Freed {0} of {1}"
 msgstr "{1} में से {0} खाली हुआ"
 
 msgid "Extracted files"
-msgstr "निकाली गई फ़ाइलें"
+msgstr "एक्सट्रैक्ट की गई फ़ाइलें"
 
 msgid "Archive remaining"
-msgstr "शेष संग्रह"
+msgstr "आर्काइव शेष"
 
 msgid "Free at destination"
 msgstr "गंतव्य पर खाली जगह"
 
 msgid "{}% extracted"
-msgstr "{}% निकाला गया"
+msgstr "{}% एक्सट्रैक्ट हुआ"
 
 msgid "{} of archive space freed"
-msgstr "संग्रह से {} जगह खाली हुई"
-
-msgid "Reduce motion"
-msgstr "गति कम करें"
+msgstr "आर्काइव की {} जगह खाली हुई"
